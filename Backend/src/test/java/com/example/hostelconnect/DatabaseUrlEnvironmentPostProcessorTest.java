@@ -51,4 +51,19 @@ class DatabaseUrlEnvironmentPostProcessorTest {
         String value = props.getProperty("org.springframework.boot.env.EnvironmentPostProcessor", "");
         assertTrue(value.contains(DatabaseUrlEnvironmentPostProcessor.class.getName()));
     }
+
+    @Test
+    void detectsCustomEnvVarNameHoldingPostgresUrl() {
+        java.util.Map<String, String> rawEnv = java.util.Map.of(
+                "postgres_hostle",
+                "postgresql://postgres_hostle_o0tw_user:pass123@dpg-dcoksou8bjmc739482q0-a/postgres_hostle_o0tw"
+        );
+        java.util.Map<String, Object> resolved = DatabaseUrlEnvironmentPostProcessor.resolveFromLookup(rawEnv::get, rawEnv);
+        assertEquals(
+                "jdbc:postgresql://dpg-dcoksou8bjmc739482q0-a:5432/postgres_hostle_o0tw?sslmode=require",
+                resolved.get("spring.datasource.url")
+        );
+        assertEquals("postgres_hostle_o0tw_user", resolved.get("spring.datasource.username"));
+        assertEquals("pass123", resolved.get("spring.datasource.password"));
+    }
 }

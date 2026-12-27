@@ -41,7 +41,7 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
      */
     public static void configureSystemPropertiesFromEnv() {
         Map<String, String> env = System.getenv();
-        Map<String, Object> resolved = resolveFromLookup(env::get);
+        Map<String, Object> resolved = resolveFromLookup(env::get, env);
         resolved.forEach((k, v) -> System.setProperty(k, String.valueOf(v)));
 
         boolean isRender = "true".equalsIgnoreCase(cleanValue(env.get("RENDER")));
@@ -72,18 +72,22 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
-        Map<String, Object> overrides = resolveFromLookup(environment::getProperty);
+        Map<String, Object> overrides = resolveFromLookup(environment::getProperty, System.getenv());
         if (!overrides.isEmpty()) {
             environment.getPropertySources().addFirst(new MapPropertySource("renderPostgresAutoConfig", overrides));
         }
     }
 
     @FunctionalInterface
-    interface PropertyLookup {
+    public interface PropertyLookup {
         String get(String key);
     }
 
-    static Map<String, Object> resolveFromLookup(PropertyLookup lookup) {
+    public static Map<String, Object> resolveFromLookup(PropertyLookup lookup) {
+        return resolveFromLookup(lookup, Map.of());
+    }
+
+    public static Map<String, Object> resolveFromLookup(PropertyLookup lookup, Map<String, String> rawEnv) {
         Map<String, Object> overrides = new LinkedHashMap<>();
 
         for (String key : URL_ENV_KEYS) {
@@ -102,6 +106,25 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
             }
             if ("SPRING_DATASOURCE_URL".equals(key)) {
                 return overrides;
+            }
+        }
+
+        // Fallback: detect custom-named Render env vars (e.g., "postgres_hostle") whose value is a Postgres URL
+        if (rawEnv != null) {
+            for (Map.Entry<String, String> entry : rawEnv.entrySet()) {
+                String candidate = stripPsqlPrefix(cleanValue(entry.getValue()));
+                if (candidate == null) {
+                    continue;
+                }
+                if (candidate.startsWith("jdbc:postgresql:")) {
+                    overrides.put("spring.datasource.url", candidate);
+                    applyPostgresDefaults(overrides);
+                    return overrides;
+                }
+                if (candidate.startsWith("postgres://") || candidate.startsWith("postgresql://")) {
+                    parsePostgresUri(candidate, overrides);
+                    return overrides;
+                }
             }
         }
 
