@@ -1,0 +1,14 @@
+Frontend/
+Mobile/
+Backend/target/
+Backend/uploads/
+uploads/
+.git/
+.gsd/
+.agent/
+.agents/
+.gemini/
+*.docx
+*.pptx
+*.log
+.env

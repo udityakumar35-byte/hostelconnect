@@ -3,7 +3,7 @@ services:
     name: hostelconnect-backend
     runtime: docker
     rootDir: Backend
-    dockerfilePath: ./Dockerfile
+    dockerfilePath: Dockerfile
     plan: free
     healthCheckPath: /api/auth/mail-status
     envVars:
