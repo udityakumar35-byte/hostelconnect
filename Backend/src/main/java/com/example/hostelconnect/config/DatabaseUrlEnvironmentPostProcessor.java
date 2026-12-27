@@ -4,7 +4,9 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.env.EnvironmentPostProcessor;
@@ -13,54 +15,101 @@ import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
 
 /**
- * Runs after ConfigDataEnvironmentPostProcessor so PostgreSQL settings cleanly
- * override default MySQL values in application.properties when deployed on Render.
+ * Resolves PostgreSQL JDBC properties from Render environment variables
+ * (DATABASE_URL, INTERNAL_DATABASE_URL, POSTGRES_URL, DB_URL, DB_HOST)
+ * and overrides default MySQL properties cleanly.
  */
 public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
+
+    private static final List<String> URL_ENV_KEYS = List.of(
+            "SPRING_DATASOURCE_URL",
+            "DATABASE_URL",
+            "INTERNAL_DATABASE_URL",
+            "POSTGRES_URL",
+            "POSTGRESQL_URL",
+            "DB_URL"
+    );
 
     @Override
     public int getOrder() {
         return Ordered.LOWEST_PRECEDENCE - 10;
     }
 
+    /**
+     * Applies resolved PostgreSQL properties as JVM system properties before SpringApplication.run
+     * and fails fast on Render if no PostgreSQL database environment variable is configured.
+     */
+    public static void configureSystemPropertiesFromEnv() {
+        Map<String, String> env = System.getenv();
+        Map<String, Object> resolved = resolveFromLookup(env::get);
+        resolved.forEach((k, v) -> System.setProperty(k, String.valueOf(v)));
+
+        boolean isRender = "true".equalsIgnoreCase(cleanValue(env.get("RENDER")));
+        String activeProfile = cleanValue(env.get("SPRING_PROFILES_ACTIVE"));
+
+        if (resolved.isEmpty() && isRender && (activeProfile == null || !activeProfile.contains("postgres"))) {
+            String dbKeysPresent = env.keySet().stream()
+                    .filter(k -> {
+                        String up = k.toUpperCase();
+                        return up.contains("DB") || up.contains("DATA") || up.contains("SQL")
+                                || up.contains("POSTGRES") || up.contains("PG") || up.contains("RENDER");
+                    })
+                    .sorted()
+                    .collect(Collectors.joining(", "));
+
+            String msg = "\n========================================================================\n"
+                    + "HOSTELCONNECT STARTUP ERROR: No PostgreSQL database configured on Render!\n"
+                    + "Detected DB/Render env keys: [" + dbKeysPresent + "]\n"
+                    + "Fix: In Render Dashboard -> Your Web Service -> Environment:\n"
+                    + "  Add Key = DATABASE_URL\n"
+                    + "  Value   = <Internal Database URL from your Render PostgreSQL service>\n"
+                    + "Then click Save Changes / Manual Deploy.\n"
+                    + "========================================================================\n";
+            System.err.println(msg);
+            throw new IllegalStateException("Missing DATABASE_URL (or DB_HOST) environment variable on Render.");
+        }
+    }
+
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        Map<String, Object> overrides = resolveFromLookup(environment::getProperty);
+        if (!overrides.isEmpty()) {
+            environment.getPropertySources().addFirst(new MapPropertySource("renderPostgresAutoConfig", overrides));
+        }
+    }
+
+    @FunctionalInterface
+    interface PropertyLookup {
+        String get(String key);
+    }
+
+    static Map<String, Object> resolveFromLookup(PropertyLookup lookup) {
         Map<String, Object> overrides = new LinkedHashMap<>();
 
-        String explicitSpringUrl = cleanValue(environment.getProperty("SPRING_DATASOURCE_URL"));
-        String dbUrl = cleanValue(environment.getProperty("DB_URL"));
-        String databaseUrl = cleanValue(environment.getProperty("DATABASE_URL"));
-        String dbHost = cleanValue(environment.getProperty("DB_HOST"));
-        String renderFlag = cleanValue(environment.getProperty("RENDER"));
-
-        String mode = "default-mysql";
-
-        if (explicitSpringUrl != null) {
-            if (explicitSpringUrl.startsWith("jdbc:postgresql:")) {
-                applyPostgresDefaults(overrides);
-                mode = "SPRING_DATASOURCE_URL(postgres)";
-            } else {
-                mode = "SPRING_DATASOURCE_URL";
+        for (String key : URL_ENV_KEYS) {
+            String candidate = stripPsqlPrefix(cleanValue(lookup.get(key)));
+            if (candidate == null) {
+                continue;
             }
-        } else if (dbUrl != null && (dbUrl.startsWith("jdbc:postgresql:")
-                || dbUrl.startsWith("postgres://")
-                || dbUrl.startsWith("postgresql://"))) {
-            if (dbUrl.startsWith("jdbc:postgresql:")) {
-                overrides.put("spring.datasource.url", dbUrl);
+            if (candidate.startsWith("jdbc:postgresql:")) {
+                overrides.put("spring.datasource.url", candidate);
                 applyPostgresDefaults(overrides);
-            } else {
-                parsePostgresUri(dbUrl, overrides);
+                return overrides;
             }
-            mode = "DB_URL(postgres)";
-        } else if (databaseUrl != null && (databaseUrl.startsWith("postgres://")
-                || databaseUrl.startsWith("postgresql://")
-                || databaseUrl.startsWith("jdbc:postgresql://"))) {
-            parsePostgresUri(databaseUrl, overrides);
-            mode = "DATABASE_URL(postgres)";
-        } else if (dbHost != null) {
-            String port = cleanValue(environment.getProperty("DB_PORT"));
-            String dbName = cleanValue(environment.getProperty("DB_NAME"));
-            String sslMode = cleanValue(environment.getProperty("DB_SSL_MODE"));
+            if (candidate.startsWith("postgres://") || candidate.startsWith("postgresql://")) {
+                parsePostgresUri(candidate, overrides);
+                return overrides;
+            }
+            if ("SPRING_DATASOURCE_URL".equals(key)) {
+                return overrides;
+            }
+        }
+
+        String dbHost = cleanValue(lookup.get("DB_HOST"));
+        if (dbHost != null) {
+            String port = cleanValue(lookup.get("DB_PORT"));
+            String dbName = cleanValue(lookup.get("DB_NAME"));
+            String sslMode = cleanValue(lookup.get("DB_SSL_MODE"));
             String jdbcUrl = String.format(
                     "jdbc:postgresql://%s:%s/%s?sslmode=%s",
                     dbHost,
@@ -69,33 +118,22 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
                     sslMode != null ? sslMode : "require"
             );
             overrides.put("spring.datasource.url", jdbcUrl);
-            String dbUser = cleanValue(environment.getProperty("DB_USERNAME"));
+
+            String dbUser = cleanValue(lookup.get("DB_USERNAME"));
             if (dbUser == null) {
-                dbUser = cleanValue(environment.getProperty("DB_USER"));
+                dbUser = cleanValue(lookup.get("DB_USER"));
             }
             if (dbUser != null) {
                 overrides.put("spring.datasource.username", dbUser);
             }
-            String dbPass = cleanValue(environment.getProperty("DB_PASSWORD"));
+            String dbPass = cleanValue(lookup.get("DB_PASSWORD"));
             if (dbPass != null) {
                 overrides.put("spring.datasource.password", dbPass);
             }
             applyPostgresDefaults(overrides);
-            mode = "DB_HOST(postgres)";
         }
 
-        if (!overrides.isEmpty()) {
-            environment.getPropertySources().addFirst(new MapPropertySource("renderPostgresAutoConfig", overrides));
-        }
-
-        if ("true".equalsIgnoreCase(renderFlag) || !"default-mysql".equals(mode)) {
-            System.out.println("[HostelConnect DB Config] mode=" + mode
-                    + ", RENDER=" + (renderFlag != null ? renderFlag : "false")
-                    + ", hasDATABASE_URL=" + (databaseUrl != null)
-                    + ", hasDB_URL=" + (dbUrl != null)
-                    + ", hasDB_HOST=" + (dbHost != null)
-                    + ", hasSPRING_DATASOURCE_URL=" + (explicitSpringUrl != null));
-        }
+        return overrides;
     }
 
     static void parsePostgresUri(String rawUrl, Map<String, Object> overrides) {
@@ -146,6 +184,16 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
     private static void applyPostgresDefaults(Map<String, Object> overrides) {
         overrides.put("spring.datasource.driver-class-name", "org.postgresql.Driver");
         overrides.put("spring.jpa.properties.hibernate.globally_quoted_identifiers", "true");
+    }
+
+    private static String stripPsqlPrefix(String value) {
+        if (value == null) {
+            return null;
+        }
+        if (value.regionMatches(true, 0, "psql ", 0, 5)) {
+            return cleanValue(value.substring(5));
+        }
+        return value;
     }
 
     private static String decode(String value) {
