@@ -30,7 +30,6 @@ class DatabaseUrlEnvironmentPostProcessorTest {
         assertEquals("hc_user", env.getProperty("spring.datasource.username"));
         assertEquals("s3cr@t", env.getProperty("spring.datasource.password"));
         assertEquals("org.postgresql.Driver", env.getProperty("spring.datasource.driver-class-name"));
-        assertEquals("true", env.getProperty("spring.jpa.properties.hibernate.globally_quoted_identifiers"));
     }
 
     @Test

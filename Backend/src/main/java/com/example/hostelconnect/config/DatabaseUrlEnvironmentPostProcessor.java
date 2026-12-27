@@ -206,7 +206,6 @@ public class DatabaseUrlEnvironmentPostProcessor implements EnvironmentPostProce
 
     private static void applyPostgresDefaults(Map<String, Object> overrides) {
         overrides.put("spring.datasource.driver-class-name", "org.postgresql.Driver");
-        overrides.put("spring.jpa.properties.hibernate.globally_quoted_identifiers", "true");
     }
 
     private static String stripPsqlPrefix(String value) {
