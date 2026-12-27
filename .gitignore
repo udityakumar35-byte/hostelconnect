@@ -1,0 +1,21 @@
+# Node / Frontend
+Frontend/node_modules/
+Frontend/dist/
+Frontend/.vercel/
+.env
+.env.local
+.env.*.local
+
+# Maven / Backend
+Backend/target/
+Backend/uploads/
+uploads/
+*.log
+
+# Unused / Agent / OS / IDE
+Mobile/
+.gemini/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
