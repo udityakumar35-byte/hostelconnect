@@ -197,7 +197,7 @@ export default function AuthPage({ initialView = "login" }) {
   const handleGoogleClick = () => {
     clearFeedback();
     setInfoMsg(
-      "Google OAuth is not configured on this local campus server. Please sign in with your HostelConnect email below or choose a quick demo role."
+      "Google OAuth is not configured on this local campus server. Please sign in with your HostelConnect email below."
     );
   };
 
@@ -295,12 +295,6 @@ export default function AuthPage({ initialView = "login" }) {
     } finally {
       setBusy(false);
     }
-  };
-
-  const quickFill = (email, password) => {
-    clearFeedback();
-    setView("login");
-    setForm((prev) => ({ ...prev, email, password }));
   };
 
   if (view === "site") {
@@ -809,30 +803,6 @@ export default function AuthPage({ initialView = "login" }) {
           )}
         </div>
       </div>
-
-      {/* Quiet quick-fill role strip below the split card */}
-      {view === "login" && (
-        <div className="mt-5 text-center">
-          <p className="text-[11px] font-medium text-slate-400 mb-2">Quick-fill campus accounts</p>
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            {[
-              ["Student", "student@hostelconnect.edu", "Student@123"],
-              ["Warden", "warden@hostelconnect.edu", "Warden@123"],
-              ["Staff Mgr", "staffmanager@hostelconnect.edu", "Manager@123"],
-              ["Admin", "admin@hostelconnect.edu", "Admin@123"],
-            ].map(([label, email, pass]) => (
-              <button
-                key={label}
-                type="button"
-                onClick={() => quickFill(email, pass)}
-                className="px-2.5 py-1 rounded-lg border border-slate-200/90 bg-white/80 hover:bg-white text-[11px] font-medium text-slate-600 shadow-2xs transition-colors"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
