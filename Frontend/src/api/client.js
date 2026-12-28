@@ -9,7 +9,7 @@ export const SERVER_BASE = API_BASE.replace(/\/api\/?$/, "");
 
 const apiClient = axios.create({
   baseURL: API_BASE,
-  timeout: 15000,
+  timeout: 60000,
 });
 
 apiClient.interceptors.request.use((config) => {
@@ -23,12 +23,16 @@ apiClient.interceptors.request.use((config) => {
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
+    const isTimeout =
+      error?.code === "ECONNABORTED" ||
+      String(error?.message || "").toLowerCase().includes("timeout");
     const data = error?.response?.data;
-    const message =
-      (typeof data === "object" && data?.message) ||
-      (typeof data === "string" && data) ||
-      error?.message ||
-      "Request failed";
+    const message = isTimeout
+      ? "Server is taking too long to respond (waking up or offline). Please wait a few seconds and try again."
+      : (typeof data === "object" && data?.message) ||
+        (typeof data === "string" && data) ||
+        error?.message ||
+        "Request failed";
     const err = new Error(message);
     err.status = error?.response?.status;
     return Promise.reject(err);
